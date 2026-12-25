@@ -1,0 +1,19 @@
+name: Sync Fork from Upstream
+on:
+  schedule:
+      - cron: '0 */6 * * *'
+        workflow_dispatch:
+        permissions:
+          contents: write
+
+          jobs:
+            sync:
+                runs-on: ubuntu-latest
+                    steps:
+                      - name: Sync upstream
+                                uses: aormsby/Fork-Sync-With-Upstream-action@v3.4
+                                with:
+                                  upstream_sync_repo: anomalyco/opencode
+                                            upstream_sync_branch: dev
+                                            target_sync_branch: dev
+                                            test_mode: false
