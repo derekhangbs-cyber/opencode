@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Request body compression (`HttpOptions::encoding`):** implemented `RequestEncoding::Gzip` (always available via `flate2`, using level 1 above 2 MiB to match `@opencode/ai`) and `RequestEncoding::Zstd` (behind the new opt-in `zstd` Cargo feature; returns `AiErrorReason::InvalidRequest` when disabled) for non-empty JSON `POST` bodies across language, compaction, continuation, and media routes, applied before `AuthSource::apply_custom` / SigV4 signing and omitted from WebSocket upgrade handshakes unless explicitly set.
 - **Google Vertex AI:** added `GoogleVertexBuilder::no_auth()` to send no authentication header and disable Express Mode routing (including ambient `GOOGLE_VERTEX_API_KEY`), matching `GoogleVertex::no_auth()` and rejecting combination with `api_key`.
 - **Model-level default generation options:** added `GenerationOptions` (re-exported at the crate root) covering `max_tokens`, `temperature`, `top_p`, `top_k`, `frequency_penalty`, `presence_penalty`, `seed`, and `stop` with fluent setters and `merge`, plus `ModelDefinition::generation` (field and merging setter) and `Model::generation()`. `Client` merges model defaults under each language request (API `default_top_p` < catalog model < `ModelDefinition` < `Request`, stripping `temperature`/`top_p`/`top_k` when `Capabilities` marks them `false`); `Model::default_top_p()` remains as a convenience accessor.
 - **Venice query parameters:** added `Venice::builder()` / `VeniceBuilder` (with redacted `Debug`), `Venice::query_param`, and `Provider::query_param` so default URL query parameters apply across both Venice Chat Completions and Open Responses without duplicate keys (and `join_url` now replaces matching query keys already present on the path).
@@ -28,6 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **SSE framing:** capped pending SSE events at 64 MiB (returning `AiErrorReason::InvalidOutput` with route `"sse"` and resetting decoder state) and switched SSE UTF-8 decoding to lossy `U+FFFD` replacement while buffering incomplete multi-byte sequences across chunks (matching `@opencode/ai`).
 - **Breaking: Zero HTTP and WebSocket timeouts are rejected:** `Timeout::Duration(d)` with `d.is_zero()` in `TimeoutConfig` (`total`, `headers`, `chunk`) or `WebSocketOptions::idle_timeout` is now rejected with `AiErrorReason::InvalidRequest` before sending. Use `Timeout::Disabled` to disable a timeout.
 - **Breaking: Explicit `no_auth()` on `OpenAiCompatible` and `AzureBuilder`:** `OpenAiCompatible::new` / `with_id` now default to `AuthSource::bearer_env([])` instead of `AuthSource::None` (matching `AnthropicCompatible` and `@opencode/ai`), so callers must pass `.api_key(...)`, `.auth(...)`, or `.no_auth()`. Renamed `AzureBuilder::without_api_key()` to `AzureBuilder::no_auth()` to match `Azure::no_auth()` and other provider builders.
 - **HTTP/2 on default `ReqwestTransport`:** enabled `reqwest`'s `http2` feature and advertised `["h2", "http/1.1"]` ALPN on `ReqwestTransport`'s cloned `rustls` config (leaving the shared WebSocket TLS config without ALPN), with automatic HTTP/1.1 fallback and HTTP/2 keep-alive pings every 30s (10s timeout, disabled while idle).
@@ -39,10 +41,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Removed
 
+- **Breaking: `ClientTls` and `HttpOptions::tls`:** removed the unread `ClientTls` struct (and its crate-root re-export) and `HttpOptions::tls` field. Configure mutual TLS on a custom `reqwest::Client` (with redirects disabled) passed to `ReqwestTransport::new(client)`.
 - **Breaking: Tool input deltas:** removed `ToolInputDeltaEvent.input`. Delta events now carry only raw `text` fragments without reparsing accumulated JSON; parsed input remains available on the final `ToolCall` event.
 
 ### Fixed
 
+- **OpenAI Chat:** treat `tool-input-error`-only tool turns as having tool calls when normalizing `finish.reason` from `stop` to `tool-calls`, matching `@opencode/ai`.
+- **Open Responses:** report the API name (e.g. `"responses"`) as `AiErrorReason::InvalidOutput.route` on malformed stream event frames, matching `@opencode/ai`.
+- **Tool result text encoding:** `tool_result_text` now JSON-encodes `ToolResultValue::Content` arrays (affecting file-free Cohere Chat tool results) instead of joining text parts with newlines and dropping files, matching `@opencode/ai`.
+- **Bedrock OpenAI Responses:** HTTP 400 `Input is too long.`, sent when the request body exceeds Bedrock's byte limit, classifies as payload-too-large so callers can trim media or compact.
+- **Tool namespace flattening:** flatten tool definitions, mid-conversation `Message::tools` updates (turning leaf tools dropped by a redefined namespace into explicit removals), replayed tool call and result names (sanitizing undeclared names with characters outside `[a-zA-Z0-9_-]`), and forced `ToolChoice::Tool` namespace paths (such as `crm.lookup` to `crm_lookup`) once before encoding on all protocols without native namespaces, on `Api::custom_language`, and on xAI Responses `/responses/compact`, while preserving native namespaces on OpenAI Responses (including Azure and `GatewayProtocol` wrappers), matching `@opencode/ai`.
 - **HTTP header precedence:** caller `http.headers` (and `RealtimeConnectInput::headers`) now override auth headers and the default `content-type: application/json` header case-insensitively in media requests, queued-job follow-ups/download credentials, realtime negotiation, and custom bearer/key auth (Bedrock bearer, Azure `api-key`/`x-api-key`, and Vertex `x-goog-api-key`), matching `Client`, and `HttpOptions::merge` now replaces matching header names case-insensitively. Bedrock SigV4 signing headers, generated multipart `content-type` boundaries, Azure's removal of `authorization` when sending an API key, and missing-credential checks are unchanged.
 - **Bedrock Converse:** send `thinking-display-updates-2026-08-18` in `additionalModelRequestFields.anthropic_beta` when `thinking.display` is `"updates"`.
 - **Groq:** omit `reasoning_format: "parsed"` when `capabilities.reasoning.supported` is `Some(false)`, and for known non-reasoning Groq chat models (`allam-2-*`, `meta-llama/llama-prompt-guard-*`) when `capabilities.reasoning.supported` is unset.
